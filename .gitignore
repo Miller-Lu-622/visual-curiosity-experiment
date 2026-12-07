@@ -1,0 +1,27 @@
+# Node
+node_modules/
+dist/
+.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Large assets: glb files, backgroud image exr., quiz images
+images/
+public/
+
+# Local data / outputs
+screenshots/
+wifi_*.csv
+*.zip
+*.rar
+
+#backstage data
+record.csv
+
+# OS
+.DS_Store
+Thumbs.db
