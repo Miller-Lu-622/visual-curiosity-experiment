@@ -94,7 +94,7 @@
 
   <!-- 主交互模块 -->
   <div id="module-main">
-    <button id="load-random-model">Load Random Model</button>
+    <button id="load-random-model">Next Model</button>
     <div id="countdown-timer" style="
   position: absolute;
   top: 10px;
@@ -107,7 +107,7 @@
   padding: 5px 10px;
   border-radius: 6px;
 ">
-  60s
+  10s
 </div>
     <!-- canvas 自动由 renderer 添加 -->
   </div>
@@ -140,9 +140,11 @@
     });
 
     document.getElementById('restart-button').addEventListener('click', () => {
-      
       switchModule('main');
-      window.resetMainModule && window.resetMainModule();  // 调用重置函数
+      if (window.resetMainModule) window.resetMainModule();  // 新的随机顺序
+      setTimeout(() => {
+        if (window.loadNextModel) window.loadNextModel();    // 直接开始下一轮
+      }, 100);
     });
   </script>
 

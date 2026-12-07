@@ -27,6 +27,15 @@ if not os.path.exists(CSV_FILE):
         'init_yaw','init_pitch'   # filled on init row (actionId = -1)
     ])
 
+def save_screenshot(filename, data_url):
+    if not filename or not data_url.startswith('data:image'):
+        return
+    payload = data_url.split(',', 1)[1] if ',' in data_url else ''
+    if not payload:
+        return
+    with open(os.path.join('screenshots', os.path.basename(filename)), 'wb') as f:
+        f.write(base64.b64decode(payload))
+
 @app.route('/record', methods=['POST', 'OPTIONS'])
 def record():
     # ✅ 手动处理预检请求（关键）
@@ -48,15 +57,10 @@ def record():
     s_t1_img = data['s_t1_img']
     actionId = data['actionId']
     
-    if data.get('imgData1', '').startswith('data:image'):
-        imgData1 = data['imgData1'].split(',')[1]
-        with open(f'screenshots/{s_t_img}', 'wb') as f:
-            f.write(base64.b64decode(imgData1))
-    
-    if data.get('imgData2', '').startswith('data:image'):
-        imgData2 = data['imgData2'].split(',')[1]
-        with open(f'screenshots/{s_t1_img}', 'wb') as f:
-            f.write(base64.b64decode(imgData2))
+    # Init rows (actionId = -1) carry no screenshots, so only save an image
+    # when both a file name and image data are present.
+    save_screenshot(s_t_img, data.get('imgData1', ''))
+    save_screenshot(s_t1_img, data.get('imgData2', ''))
 
 
     with open(CSV_FILE, 'a', newline='') as f:

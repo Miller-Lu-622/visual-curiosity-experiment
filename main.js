@@ -32,14 +32,17 @@ const discoveredModels = Object.entries(modules).map(([path, url]) => {
 const nameToUrl = new Map(discoveredModels.map(m => [m.name, m.url]));
 const modelList = discoveredModels.map(m => m.name);
 
+const MODELS_PER_ROUND = 10;   // objects shown before the memory test
+const SECONDS_PER_MODEL = 10;  // viewing time for each object
+
 let model = null;
-let countdown = 60;
+let countdown = SECONDS_PER_MODEL;
 let countdownInterval = null;
 let autoSwitchTimeout = null;
 let currentModelName = '';
 const loader = new GLTFLoader();
-let interactionCount = 0;
-const maxInteractions = 10;
+let shownModels = [];   // models actually shown in this round, in order
+let loadToken = 0;      // ignores model loads that finish after the round moved on
 
 
 const scene = new THREE.Scene();
@@ -58,16 +61,39 @@ function resetModelSequence() {
   currentIndex = 0;
 }
 
-// When selecting next model:
+// Show the next model in this round's shuffled order, or end the round.
 function loadNextModel() {
-  console.log('🎯 已完成 10 个模型，跳转结束界面');
-  if (currentIndex > 15) {
-    if (window.switchModule) window.switchModule('end');
+  if (currentIndex >= MODELS_PER_ROUND || currentIndex >= modelSequence.length) {
+    endRound();
     return;
   }
   const nextName = modelSequence[currentIndex];
   currentIndex++;
+  shownModels.push(nextName);
   loadModel(nextName);
+}
+window.loadNextModel = loadNextModel;
+
+function stopTimers() {
+  clearInterval(countdownInterval);
+  clearTimeout(autoSwitchTimeout);
+}
+
+function removeModels() {
+  scene.children
+    .filter(obj => obj.userData?.isModel)
+    .forEach(obj => scene.remove(obj));
+  model = null;
+}
+
+// Stop everything in the 3D view, then show the memory test.
+function endRound() {
+  console.log(`🎯 已完成 ${shownModels.length} 个模型，进入记忆测试`);
+  stopTimers();
+  loadToken++;       // drop any model still loading
+  removeModels();    // arrow keys do nothing without a model
+  if (window.showModelList) window.showModelList();
+  if (window.switchModule) window.switchModule('end');
 }
 
 
@@ -162,10 +188,14 @@ window.showModelList = () => {
   const imageEl = document.getElementById('shown-models-images');
   if (!listEl || !imageEl) return;
 
-  const top10 = modelSequence.slice(0, 10); // 实际展示过的模型
-  const all10 = [...top10]; // 你也可以混合别的图形成干扰项
+  // Seen models plus the same number of unseen ones as distractors
+  const unseen = modelList.filter(name => !shownModels.includes(name));
+  for (let i = unseen.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [unseen[i], unseen[j]] = [unseen[j], unseen[i]];
+  }
+  const all10 = [...shownModels, ...unseen.slice(0, shownModels.length)];
 
-  // 打乱顺序（如果你想加干扰项就 push 一些没展示过的模型）
   for (let i = all10.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [all10[i], all10[j]] = [all10[j], all10[i]];
@@ -198,10 +228,9 @@ window.showModelList = () => {
 };
 
 function loadModel(name) {
-  // Remove old model(s)
-  scene.children
-    .filter(obj => obj.userData?.isModel)
-    .forEach(obj => scene.remove(obj));
+  // Remove old model(s); keys are ignored until the new one is ready
+  removeModels();
+  const token = ++loadToken;
 
   currentModelName = name;                      // <-- this is what backend will log
   const url = nameToUrl.get(name);              // resolve the actual fetchable URL
@@ -211,6 +240,7 @@ function loadModel(name) {
   }
 
   loader.load(url, (gltf) => {
+    if (token !== loadToken) return;            // round ended or another model was requested
     model = gltf.scene;
     model.scale.set(0.5, 0.5, 0.5);
     model.position.set(0, 0, -2.5);
@@ -241,29 +271,22 @@ function loadModel(name) {
           actionId: -1, // marks baseline row
           initialAngles: { yaw: init.yaw, pitch: init.pitch },
 
-          // keep screenshots fields present but empty to avoid server errors
-         s_t_img: '',
-         s_t1_img: '',
-         imgData1: 'data:image/png;base64,', // empty payloads are fine
-         imgData2: 'data:image/png;base64,'
+          // no screenshots on the init row; the server skips empty images
+          s_t_img: '',
+          s_t1_img: '',
+          imgData1: '',
+          imgData2: ''
         })
+      }).then(res => {
+        if (!res.ok) console.warn('Init row was not saved:', res.status);
+      }).catch(e => {
+        console.warn('Init row POST failed (non-fatal):', e);
       });
     } catch (e) {
       console.warn('Init row POST failed (non-fatal):', e);
     }
 
-   
-  
-
     model.userData.isModel = true;
-
-    interactionCount++;
-    if (interactionCount > maxInteractions) {
-      interactionCount = 0;
-      if (window.showModelList) window.showModelList();
-      if (window.switchModule) window.switchModule('end');
-    }
-
     scene.add(model);
     startModelTimer();
   }, undefined, (err) => {
@@ -272,29 +295,24 @@ function loadModel(name) {
 }
 
 
-function loadRandomModel() {
-  const name = modelList[Math.floor(Math.random() * modelList.length)];
-  loadModel(name);
-}
-
 window.resetMainModule = () => {
   resetModelSequence();        // 重置模型顺序和 index
-  interactionCount = 0;        // 重置交互次数
-  clearInterval(countdownInterval);
-  clearTimeout(autoSwitchTimeout);
+  shownModels = [];            // 清空本轮已展示的模型
+  stopTimers();
+  loadToken++;
+  removeModels();
 };
 
 function generateFilename(groupId, suffix) {
   return `${groupId}_${suffix}.png`;
 }
 
-// sets `countdown = 10`, updates UI each second,
-// auto loads the next model when time runs out
-function startModelTimer() {  
-  clearInterval(countdownInterval);
-  clearTimeout(autoSwitchTimeout);
+// Counts down SECONDS_PER_MODEL, updates the UI each second,
+// and moves to the next model when time runs out
+function startModelTimer() {
+  stopTimers();
 
-  countdown = 10;
+  countdown = SECONDS_PER_MODEL;
   updateCountdownUI();
 
   countdownInterval = setInterval(() => {
@@ -304,9 +322,9 @@ function startModelTimer() {
   }, 1000);
 
   autoSwitchTimeout = setTimeout(() => {
-    console.log("⏱️ 1分钟到，自动切换模型");
-    loadRandomModel();
-  }, 10000);
+    console.log(`⏱️ ${SECONDS_PER_MODEL} 秒到，切换到下一个模型`);
+    loadNextModel();
+  }, SECONDS_PER_MODEL * 1000);
 }
 
 function updateCountdownUI() {
@@ -400,13 +418,11 @@ document.addEventListener('keydown', (event) => {
 });
 
 window.addEventListener('DOMContentLoaded', () => {
+  // "Next model" skips ahead within the round's order.
+  // The start and restart buttons are handled in index.html.
   const button = document.getElementById('load-random-model');
   if (button) {
-    button.addEventListener('click', loadRandomModel);
-  }
-  const button2 = document.getElementById('start-button');
-  if (button2) {
-    button2.addEventListener('click', loadRandomModel);
+    button.addEventListener('click', loadNextModel);
   }
   resetModelSequence();
 });
@@ -415,8 +431,6 @@ document.body.addEventListener('submit', (e) => {
   if (e.target.id === 'guess-form') {
     e.preventDefault();
 
-    const top10 = modelSequence.slice(0, 10); // 实际展示过的
-
     const blocks = document.querySelectorAll('.guess-block');
     blocks.forEach(block => {
       const modelName = block.dataset.model;
@@ -424,7 +438,7 @@ document.body.addEventListener('submit', (e) => {
       const resultEl = block.querySelector('.result-text');
 
       const guessed = checkbox.checked;
-      const actuallySeen = top10.includes(modelName);
+      const actuallySeen = shownModels.includes(modelName);
 
       if (guessed === actuallySeen) {
         resultEl.textContent = '✅ Correct';
